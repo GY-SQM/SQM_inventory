@@ -5,7 +5,7 @@
 
 ## 한 줄 요약
 SQM Inventory Management System — 입고/출고/LOT 재고관리 데스크톱 앱.
-PyWebView(데스크톱 창) + FastAPI(로컬 백엔드) + Web UI(frontend). 현재 v9.0.7.2.
+PyWebView(데스크톱 창) + FastAPI(로컬 백엔드) + Web UI(frontend). 현재 v9.0.7.3.
 
 ## 헌법 (반드시 따른다)
 - `C:\Users\남기동\.claude\constitutions\common.md` — Python 공통 코딩 규칙

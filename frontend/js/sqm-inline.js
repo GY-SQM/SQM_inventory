@@ -944,7 +944,7 @@
         '<details style="margin-top:6px"><summary style="cursor:pointer;font-size:12px">파싱된 LOT 목록</summary>' +
         '<table class="data-table" style="margin-top:6px;font-size:11px"><thead><tr><th>#</th><th>LOT</th><th>SAP</th><th>QTY(kg)</th><th>고객</th><th>Ref</th></tr></thead><tbody>' +
         items.map(function(it, i){
-          return '<tr><td>' + (i+1) + '</td><td class="mono-cell">' + escapeHtml(it.lot_no||'-') + '</td><td class="mono-cell">' + escapeHtml(it.sap_no||'-') + '</td><td class="mono-cell" style="text-align:right">' + (it.qty_kg || 0) + '</td><td>' + escapeHtml(it.customer||'-') + '</td><td class="mono-cell">' + escapeHtml(it.sale_ref||'-') + '</td></tr>';
+          return '<tr><td>' + (i+1) + '</td><td class="mono-cell">' + escapeHtml(it.lot_no||'-') + '</td><td class="mono-cell">' + escapeHtml(it.sap_no||'-') + '</td><td class="mono-cell" style="text-align:right">' + escapeHtml(it.qty_kg || 0) + '</td><td>' + escapeHtml(it.customer||'-') + '</td><td class="mono-cell">' + escapeHtml(it.sale_ref||'-') + '</td></tr>';
         }).join('') + '</tbody></table></details>' +
         '<div style="margin-top:8px;font-size:11px;color:var(--info, #42a5f5)">💡 다음 단계: 상단 <strong>② 톤백 선택</strong> 탭으로 이동 중...</div>' +
         '</div>';
@@ -3313,11 +3313,11 @@
         const delta = item.delta >= 0 ? '+'+item.delta : item.delta;
         const color = item.delta < 0 ? '#e74c3c' : item.delta > 0 ? '#27ae60' : '#888';
         html += '<tr style="border-bottom:1px solid #444">'
-          + '<td style="padding:4px">'+item.lot_no+'</td>'
+          + '<td style="padding:4px">'+window.escapeHtml(item.lot_no)+'</td>'
           + '<td style="padding:4px;text-align:center">'+(item.new_count - item.delta)+'포대</td>'
           + '<td style="padding:4px;text-align:center;font-weight:bold">'+item.new_count+'포대</td>'
           + '<td style="padding:4px;text-align:center;color:'+color+';font-weight:bold">'+delta+'</td>'
-          + '<td style="padding:4px">'+item.reason_code+' — '+item.reason_text+'</td>'
+          + '<td style="padding:4px">'+window.escapeHtml(item.reason_code)+' — '+window.escapeHtml(item.reason_text)+'</td>'
           + '<td style="padding:4px;text-align:center">'+Math.round(item.confidence*100)+'%</td>'
           + '</tr>';
       });
@@ -3344,7 +3344,10 @@
         headers: {'Content-Type':'application/json'},
         body: JSON.stringify({items, operator:'Nam Ki-dong'})
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !Array.isArray(data.success)) {
+        throw new Error(data.detail || data.message || ('HTTP ' + res.status));
+      }
       const msg = '✅ 완료: '+data.success.length+'건 | ⏭ 스킵: '+data.skipped.length+'건 | ❌ 실패: '+data.failed.length+'건';
       showToast(msg, data.failed.length ? 'warning' : 'success');
       document.getElementById('inventoryAdjustModal').style.display = 'none';
@@ -3369,7 +3372,7 @@
     loadAlerts();
     loadStatusbar();
     startKpiPolling();
-    dbgLog('🚀','SQM v8.7.1 부팅 완료', 'F8 = 디버그 패널 토글','#4caf50');
+    dbgLog('🚀','SQM v' + window.SQM.version + ' 부팅 완료', 'F8 = 디버그 패널 토글','#4caf50');
 
     var hash = location.hash.slice(1);
     var lastTab = null;
@@ -3392,7 +3395,7 @@
     }, 30000);
 
     window.SQM = window.SQM || {};
-    window.SQM.version = '9.0.7.2';
+    window.SQM.version = '9.0.7.3';
     window.SQM.renderPage = renderPage;
     window.SQM.dispatchAction = dispatchAction;
     /* [FIX 20260604] dispatch split-brain 제거:
@@ -3402,7 +3405,7 @@
        (inline ENDPOINTS 가 키보드 액션 onOnBackup/onExport/onIntegrityCheck/onOnQuickOutbound 전부 커버 + 미등록 액션 안전 폴백 확인 완료) */
     window.dispatchAction = dispatchAction;
     if (typeof window.SQM.currentRoute !== 'function') window.SQM.currentRoute = function(){ return _currentRoute; };
-    console.info('[SQM v8.7.1] boot complete. initial route:', initial);
+    console.info('[SQM v' + window.SQM.version + '] boot complete. initial route:', initial);
   }
 
   /* sqm-onestop-inbound.js 의존성 전역 노출 */

@@ -3751,7 +3751,7 @@
       }
     });
 
-    console.info('[SQM v8.7.0] bindAll complete');
+    console.info('[SQM] bindAll complete');
   }
 
   // ── 재고 수정 (자연어 AI 입력) ──
@@ -3798,11 +3798,11 @@
         const delta = item.delta >= 0 ? '+'+item.delta : item.delta;
         const color = item.delta < 0 ? '#e74c3c' : item.delta > 0 ? '#27ae60' : '#888';
         html += '<tr style="border-bottom:1px solid #444">'
-          + '<td style="padding:4px">'+item.lot_no+'</td>'
+          + '<td style="padding:4px">'+window.escapeHtml(item.lot_no)+'</td>'
           + '<td style="padding:4px;text-align:center">'+(item.new_count - item.delta)+'포대</td>'
           + '<td style="padding:4px;text-align:center;font-weight:bold">'+item.new_count+'포대</td>'
           + '<td style="padding:4px;text-align:center;color:'+color+';font-weight:bold">'+delta+'</td>'
-          + '<td style="padding:4px">'+item.reason_code+' — '+item.reason_text+'</td>'
+          + '<td style="padding:4px">'+window.escapeHtml(item.reason_code)+' — '+window.escapeHtml(item.reason_text)+'</td>'
           + '<td style="padding:4px;text-align:center">'+Math.round(item.confidence*100)+'%</td>'
           + '</tr>';
       });
@@ -3829,7 +3829,10 @@
         headers: {'Content-Type':'application/json'},
         body: JSON.stringify({items, operator:'Nam Ki-dong'})
       });
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !Array.isArray(data.success)) {
+        throw new Error(data.detail || data.message || ('HTTP ' + res.status));
+      }
       const msg = '✅ 완료: '+data.success.length+'건 | ⏭ 스킵: '+data.skipped.length+'건 | ❌ 실패: '+data.failed.length+'건';
       showToast(msg, data.failed.length ? 'warning' : 'success');
       document.getElementById('inventoryAdjustModal').style.display = 'none';
@@ -3870,11 +3873,11 @@
     }, 30000);
 
     window.SQM = window.SQM || {};
-    window.SQM.version = '9.0.7.2';
+    window.SQM.version = '9.0.7.3';
     window.SQM.renderPage = renderPage;
     window.SQM.dispatchAction = dispatchAction;
     window.SQM.currentRoute = function(){ return window.getCurrentRoute(); };
-    console.info('[SQM v8.7.1-tonbag] boot complete. initial route:', initial);
+    console.info('[SQM ' + window.SQM.version + '-tonbag] boot complete. initial route:', initial);
   }
 
   /* sqm-onestop-inbound.js 의존성 전역 노출 */

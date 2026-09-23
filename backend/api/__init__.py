@@ -147,7 +147,12 @@ def _run_db_migrations():
 
 _run_db_migrations()
 
-app = FastAPI(title="SQM Inventory API", version="9.0.7.2")
+try:
+    from version import VERSION as APP_VERSION
+except ImportError:  # 패키징 환경에서 version.py 누락 시
+    APP_VERSION = "unknown"
+
+app = FastAPI(title="SQM Inventory API", version=APP_VERSION)
 
 
 # ── 정적 파일 캐시 무효화 미들웨어 ──────────────────────────────────────────
@@ -636,7 +641,7 @@ def health():
         "engine_available": ENGINE_AVAILABLE,
         "modules_loaded": loaded,
         "modules_total": 8,
-        "version": "9.0.7.2",
+        "version": APP_VERSION,
     }
 
 # ── Inventory ────────────────────────────────────────────────

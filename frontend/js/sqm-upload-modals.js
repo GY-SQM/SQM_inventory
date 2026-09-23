@@ -576,13 +576,13 @@
       }
       html += _list('⏸️ 중복 스킵 (이미 SOLD 처리됨)', mismatch, '#f59e0b', function(it){
         var note = it.note ? ' · ' + it.note : '';
-        return '<div>' + (it.tonbag_uid||'-') + ' · 현재: ' + (it.current_status||'?') + ' · 위치: ' + (it.actual_location||'-') + note + '</div>';
+        return '<div>' + escapeHtml(it.tonbag_uid||'-') + ' · 현재: ' + escapeHtml(it.current_status||'?') + ' · 위치: ' + escapeHtml(it.actual_location||'-') + escapeHtml(note) + '</div>';
       });
       html += _list('❌ DB에 없는 톤백 (처리 안 됨)', notFound, '#ef4444', function(it){
-        return '<div>' + (it.tonbag_uid||'-') + ' · LOT: ' + (it.lot_no||'-') + ' · SubLT: ' + (it.sub_lt||'-') + '</div>';
+        return '<div>' + escapeHtml(it.tonbag_uid||'-') + ' · LOT: ' + escapeHtml(it.lot_no||'-') + ' · SubLT: ' + escapeHtml(it.sub_lt||'-') + '</div>';
       });
       if (d.warnings && d.warnings.length) {
-        html += _list('🟡 파싱 경고', d.warnings.map(function(w){return {w:w};}), '#94a3b8', function(it){ return '<div>' + it.w + '</div>'; });
+        html += _list('🟡 파싱 경고', d.warnings.map(function(w){return {w:w};}), '#94a3b8', function(it){ return '<div>' + escapeHtml(it.w) + '</div>'; });
       }
       return html;
     }
@@ -603,7 +603,7 @@
         btnApply.disabled = false;
         if (onDone) onDone(d);
       }).catch(function(e){
-        resultEl.innerHTML = '<div style="color:#ef4444;font-weight:700">❌ 실패: ' + (e.message||String(e)) + '</div>';
+        resultEl.innerHTML = '<div style="color:#ef4444;font-weight:700">❌ 실패: ' + escapeHtml(e.message||String(e)) + '</div>';
         btnPrev.disabled = false;
       });
     }
@@ -733,13 +733,13 @@
                '<div style="font-family:monospace;font-size:11px;max-height:140px;overflow-y:auto;background:rgba(0,0,0,0.2);padding:6px;border-radius:4px;margin-top:4px">' + inner + more + '</div></details>';
       }
       html += _list('⏸️ 중복 스킵 (이미 SOLD 처리됨)', mismatch, '#f59e0b', function(it){
-        return '<div>LOT=' + (it.lot_no||'-') + ' · UID=' + (it.tonbag_uid||'-') + ' · ' + (it.note||'') + '</div>';
+        return '<div>LOT=' + escapeHtml(it.lot_no||'-') + ' · UID=' + escapeHtml(it.tonbag_uid||'-') + ' · ' + escapeHtml(it.note||'') + '</div>';
       });
       html += _list('❌ DB에 없는 샘플 (처리 안 됨)', notFound, '#ef4444', function(it){
-        return '<div>LOT=' + (it.lot_no||'-') + ' · qty=' + (it.qty_kg||'-') + 'KG · ' + (it.note||'') + '</div>';
+        return '<div>LOT=' + escapeHtml(it.lot_no||'-') + ' · qty=' + escapeHtml(it.qty_kg||'-') + 'KG · ' + escapeHtml(it.note||'') + '</div>';
       });
       if (d.warnings && d.warnings.length) {
-        html += _list('🟡 파싱 경고', d.warnings.map(function(w){return {w:w};}), '#94a3b8', function(it){ return '<div>' + it.w + '</div>'; });
+        html += _list('🟡 파싱 경고', d.warnings.map(function(w){return {w:w};}), '#94a3b8', function(it){ return '<div>' + escapeHtml(it.w) + '</div>'; });
       }
       return html;
     }
@@ -760,7 +760,7 @@
         btnApply.disabled = false;
         if (onDone) onDone(d);
       }).catch(function(e){
-        resultEl.innerHTML = '<div style="color:#ef4444;font-weight:700">❌ 실패: ' + (e.message||String(e)) + '</div>';
+        resultEl.innerHTML = '<div style="color:#ef4444;font-weight:700">❌ 실패: ' + escapeHtml(e.message||String(e)) + '</div>';
         btnPrev.disabled = false;
       });
     }

@@ -205,7 +205,7 @@
 
     var html = [
       '<div class="onestop-modal">',
-      '  <h2 style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">📥 입고 — SQM v8.7.0 (OneStop)'
+      '  <h2 style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">📥 입고 — OneStop'
       +'<span id="onestop-step-badge" style="font-size:12px;font-weight:600;padding:2px 12px;border-radius:20px;background:var(--sidebar-active-bg,#3b82f6);color:var(--sidebar-active-fg,#fff);white-space:nowrap;">① 서류 선택</span></h2>',
       /* 템플릿 줄 — Sprint 2 예정 행 제거, D/O 나중에 버튼은 액션 바로 이동 */
       /* 선사 줄 */
