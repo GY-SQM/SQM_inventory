@@ -964,37 +964,30 @@ def onestop_pick(req: OneStopPickRequest):
     try:
         db = engine.db
         _ensure_audit_log_table(db)
-        for ref in req.tonbags:
-            lot_no = ref.lot_no.strip()
-            sub_lt = str(ref.sub_lt).strip()
-            cur = db.execute(
-                """
-                UPDATE inventory_tonbag
-                   SET status='PICKED', picked_to=?, picked_date=?, sale_ref=?, updated_at=?
-                 WHERE lot_no=? AND CAST(sub_lt AS TEXT)=? AND status='AVAILABLE'
-                """,
-                (customer, picked_date, sale_ref, now, lot_no, sub_lt),
-            )
-            count = int(getattr(cur, "rowcount", 0) or 0)
-            if count:
-                picked += count
-            else:
-                skipped.append({"lot_no": lot_no, "sub_lt": sub_lt, "reason": "AVAILABLE 아님 또는 없음"})
-        db.conn.commit()
+        # PICKED 전환 + 무게 재계산을 한 트랜잭션으로 (중간 실패 시 전체 롤백 → 불변식 보호)
+        with db.transaction("IMMEDIATE"):
+            for ref in req.tonbags:
+                lot_no = ref.lot_no.strip()
+                sub_lt = str(ref.sub_lt).strip()
+                cur = db.execute(
+                    """
+                    UPDATE inventory_tonbag
+                       SET status='PICKED', picked_to=?, picked_date=?, sale_ref=?, updated_at=?
+                     WHERE lot_no=? AND CAST(sub_lt AS TEXT)=? AND status='AVAILABLE'
+                    """,
+                    (customer, picked_date, sale_ref, now, lot_no, sub_lt),
+                )
+                count = int(getattr(cur, "rowcount", 0) or 0)
+                if count:
+                    picked += count
+                else:
+                    skipped.append({"lot_no": lot_no, "sub_lt": sub_lt, "reason": "AVAILABLE 아님 또는 없음"})
+            if picked and hasattr(engine, '_recalc_current_weight'):
+                for lot in {ref.lot_no.strip() for ref in req.tonbags}:
+                    engine._recalc_current_weight(lot, reason='ONESTOP_PICK')
     except Exception as e:
-        try:
-            engine.db.conn.rollback()
-        except Exception:
-            pass
         logger.exception(f"[onestop-pick] 실패: {e}")
         raise HTTPException(500, f"PICKED 전환 실패: {e}")
-
-    # [감사 raw-SQL/(A)] AVAILABLE→PICKED 전환 후 parent inventory 무게 재계산 누락 →
-    #   후속 onestop-complete 전까지 current/picked 가 어긋나 있었다. 영향 LOT 재계산.
-    if picked:
-        from backend.api.lot_invariant import repair_weight_invariant
-        repair_weight_invariant(*{ref.lot_no.strip() for ref in req.tonbags},
-                                reason="ONESTOP_PICK")
 
     return {
         "ok": picked > 0,
@@ -1027,71 +1020,68 @@ def onestop_complete(req: OneStopCompleteRequest):
     try:
         db = engine.db
         _ensure_audit_log_table(db)
-        for ref in req.tonbags:
-            lot_no = ref.lot_no.strip()
-            sub_lt = str(ref.sub_lt).strip()
-            row = db.fetchone(
-                """
-                SELECT lot_no, sub_lt, weight, status
-                  FROM inventory_tonbag
-                 WHERE lot_no=? AND CAST(sub_lt AS TEXT)=?
-                """,
-                (lot_no, sub_lt),
-            )
-            row_dict = _db_row_to_dict(row)
-            cur = db.execute(
-                """
-                UPDATE inventory_tonbag
-                   SET status='SOLD', outbound_date=?, updated_at=?
-                 WHERE lot_no=? AND CAST(sub_lt AS TEXT)=? AND status='PICKED'
-                """,
-                (outbound_date, now, lot_no, sub_lt),
-            )
-            count = int(getattr(cur, "rowcount", 0) or 0)
-            if not count:
-                skipped.append({
-                    "lot_no": lot_no,
-                    "sub_lt": sub_lt,
-                    "status": row_dict.get("status", ""),
-                    "reason": "PICKED 아님 또는 없음",
-                })
-                continue
-            completed += count
-            entry = by_lot.setdefault(lot_no, {"lot_no": lot_no, "tonbag_count": 0, "weight_kg": 0.0})
-            entry["tonbag_count"] += 1
-            entry["weight_kg"] += float(row_dict.get("weight") or 0)
+        # SOLD 전환 + 무게/상태 재계산 + 감사로그를 한 트랜잭션으로
+        with db.transaction("IMMEDIATE"):
+            for ref in req.tonbags:
+                lot_no = ref.lot_no.strip()
+                sub_lt = str(ref.sub_lt).strip()
+                row = db.fetchone(
+                    """
+                    SELECT lot_no, sub_lt, weight, status
+                      FROM inventory_tonbag
+                     WHERE lot_no=? AND CAST(sub_lt AS TEXT)=?
+                    """,
+                    (lot_no, sub_lt),
+                )
+                row_dict = _db_row_to_dict(row)
+                cur = db.execute(
+                    """
+                    UPDATE inventory_tonbag
+                       SET status='SOLD', outbound_date=?, updated_at=?
+                     WHERE lot_no=? AND CAST(sub_lt AS TEXT)=? AND status='PICKED'
+                    """,
+                    (outbound_date, now, lot_no, sub_lt),
+                )
+                count = int(getattr(cur, "rowcount", 0) or 0)
+                if not count:
+                    skipped.append({
+                        "lot_no": lot_no,
+                        "sub_lt": sub_lt,
+                        "status": row_dict.get("status", ""),
+                        "reason": "PICKED 아님 또는 없음",
+                    })
+                    continue
+                completed += count
+                entry = by_lot.setdefault(lot_no, {"lot_no": lot_no, "tonbag_count": 0, "weight_kg": 0.0})
+                entry["tonbag_count"] += 1
+                entry["weight_kg"] += float(row_dict.get("weight") or 0)
 
-        for lot_no, entry in by_lot.items():
-            # C7: 부분 출고/잔량 LOT 보호 — 무게 하드코딩 대신 엔진 재계산 사용
-            db.execute(
-                "UPDATE inventory SET sold_to=?, updated_at=? WHERE lot_no=?",
-                (customer or None, now, lot_no)
-            )
-            if hasattr(engine, '_recalc_current_weight'):
-                engine._recalc_current_weight(lot_no, reason='C7_ONESTOP_COMPLETE')
-            if hasattr(engine, '_recalc_lot_status'):
-                engine._recalc_lot_status(lot_no)
-            _write_audit_log(
-                db,
-                event_type="SOLD",
-                event_data={
-                    "lot_no": lot_no,
-                    "customer": customer,
-                    "sale_ref": sale_ref,
-                    "tonbag_count": entry["tonbag_count"],
-                    "actual_qty_kg": entry["weight_kg"],
-                    "validation_results": req.validation_results,
-                    "proof_docs": req.proof_docs,
-                },
-                batch_id=sale_ref or f"WEBVIEW-{now[:10]}",
-                user_note=f"S1 원스톱 출고 완료: {lot_no} → {customer or '-'}",
-            )
-        db.conn.commit()
+            for lot_no, entry in by_lot.items():
+                # C7: 부분 출고/잔량 LOT 보호 — 무게 하드코딩 대신 엔진 재계산 사용
+                db.execute(
+                    "UPDATE inventory SET sold_to=?, updated_at=? WHERE lot_no=?",
+                    (customer or None, now, lot_no)
+                )
+                if hasattr(engine, '_recalc_current_weight'):
+                    engine._recalc_current_weight(lot_no, reason='C7_ONESTOP_COMPLETE')
+                if hasattr(engine, '_recalc_lot_status'):
+                    engine._recalc_lot_status(lot_no)
+                _write_audit_log(
+                    db,
+                    event_type="SOLD",
+                    event_data={
+                        "lot_no": lot_no,
+                        "customer": customer,
+                        "sale_ref": sale_ref,
+                        "tonbag_count": entry["tonbag_count"],
+                        "actual_qty_kg": entry["weight_kg"],
+                        "validation_results": req.validation_results,
+                        "proof_docs": req.proof_docs,
+                    },
+                    batch_id=sale_ref or f"WEBVIEW-{now[:10]}",
+                    user_note=f"S1 원스톱 출고 완료: {lot_no} → {customer or '-'}",
+                )
     except Exception as e:
-        try:
-            engine.db.conn.rollback()
-        except Exception:
-            pass
         logger.exception(f"[onestop-complete] 실패: {e}")
         raise HTTPException(500, f"출고 완료 실패: {e}")
 

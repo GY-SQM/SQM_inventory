@@ -264,65 +264,69 @@ class OutboundMixin(InventoryBaseMixin):
         """
         result = {'success': False, 'fixed': 0, 'details': [], 'errors': []}
         try:
-            # ── 벌크 쿼리 1: LOT=SOLD 이지만 AVAILABLE 톤백 잔존 ──────────
-            # GROUP BY로 전체 LOT 한 번에 집계
-            # v8.7.0 STAB-4: N+1 제거 — sold_cnt를 GROUP BY에 포함
-            needs_avail = self.db.fetchall("""
-                SELECT inv.lot_no,
-                       SUM(CASE WHEN tb.status = 'AVAILABLE' AND tb.is_sample = 0 THEN 1 ELSE 0 END) AS normal_avail,
-                       SUM(CASE WHEN tb.status = 'AVAILABLE' AND tb.is_sample = 1 THEN 1 ELSE 0 END) AS sample_avail,
-                       SUM(CASE WHEN tb.status IN ('SOLD') THEN 1 ELSE 0 END) AS sold_cnt
-                FROM inventory inv
-                JOIN inventory_tonbag tb ON tb.lot_no = inv.lot_no
-                WHERE inv.status IN (?)
-                GROUP BY inv.lot_no
-                HAVING (normal_avail + sample_avail) > 0
-            """, (STATUS_SOLD)) or []
+            # 전체 보정을 하나의 트랜잭션으로 — 중간 실패 시 일부만 반영되지 않도록
+            with self.db.transaction("IMMEDIATE"):
+                # ── 벌크 쿼리 1: LOT=SOLD 이지만 AVAILABLE 톤백 잔존 ──────────
+                # GROUP BY로 전체 LOT 한 번에 집계
+                # v8.7.0 STAB-4: N+1 제거 — sold_cnt를 GROUP BY에 포함
+                needs_avail = self.db.fetchall("""
+                    SELECT inv.lot_no,
+                           SUM(CASE WHEN tb.status = 'AVAILABLE' AND tb.is_sample = 0 THEN 1 ELSE 0 END) AS normal_avail,
+                           SUM(CASE WHEN tb.status = 'AVAILABLE' AND tb.is_sample = 1 THEN 1 ELSE 0 END) AS sample_avail,
+                           SUM(CASE WHEN tb.status IN ('SOLD') THEN 1 ELSE 0 END) AS sold_cnt
+                    FROM inventory inv
+                    JOIN inventory_tonbag tb ON tb.lot_no = inv.lot_no
+                    WHERE inv.status IN (?)
+                    GROUP BY inv.lot_no
+                    HAVING (normal_avail + sample_avail) > 0
+                """, (STATUS_SOLD,)) or []
 
-            for _r in needs_avail:
-                _lot = _r.get('lot_no') if isinstance(_r, dict) else _r[0]
-                _na  = int(_r.get('normal_avail', 0) if isinstance(_r, dict) else _r[1])
-                _sa  = int(_r.get('sample_avail', 0) if isinstance(_r, dict) else _r[2])
-                _sc_fix = int(_r.get('sold_cnt', 0) if isinstance(_r, dict) else _r[3])
-                _fix_status = STATUS_PARTIAL if _sc_fix > 0 else STATUS_AVAILABLE
-                self.db.execute(
-                    "UPDATE inventory SET status = ? WHERE lot_no = ?",
-                    (_fix_status, _lot)
-                )
-                detail = f"{_lot}: SOLD→{_fix_status} (잔여 일반 {_na}개 + 샘플 {_sa}개)"
-                result['details'].append(detail)
-                result['fixed'] += 1
-                logger.info(f"[fix_integrity] {detail}")
+                for _r in needs_avail:
+                    _lot = _r.get('lot_no') if isinstance(_r, dict) else _r[0]
+                    _na  = int(_r.get('normal_avail', 0) if isinstance(_r, dict) else _r[1])
+                    _sa  = int(_r.get('sample_avail', 0) if isinstance(_r, dict) else _r[2])
+                    _sc_fix = int(_r.get('sold_cnt', 0) if isinstance(_r, dict) else _r[3])
+                    _fix_status = STATUS_PARTIAL if _sc_fix > 0 else STATUS_AVAILABLE
+                    self.db.execute(
+                        "UPDATE inventory SET status = ? WHERE lot_no = ?",
+                        (_fix_status, _lot)
+                    )
+                    detail = f"{_lot}: SOLD→{_fix_status} (잔여 일반 {_na}개 + 샘플 {_sa}개)"
+                    result['details'].append(detail)
+                    result['fixed'] += 1
+                    logger.info(f"[fix_integrity] {detail}")
 
-            # ── 벌크 쿼리 2: LOT=AVAILABLE 이지만 전체 톤백 SOLD ───────────
-            needs_sold = self.db.fetchall("""
-                SELECT inv.lot_no,
-                       COUNT(tb.id) AS total,
-                       SUM(CASE WHEN tb.status = 'SOLD' THEN 1 ELSE 0 END) AS sold_cnt
-                FROM inventory inv
-                JOIN inventory_tonbag tb ON tb.lot_no = inv.lot_no
-                WHERE inv.status = ?
-                GROUP BY inv.lot_no
-                HAVING total > 0 AND sold_cnt >= total
-            """, (STATUS_AVAILABLE,)) or []
+                # ── 벌크 쿼리 2: LOT=AVAILABLE 이지만 전체 톤백 SOLD ───────────
+                needs_sold = self.db.fetchall("""
+                    SELECT inv.lot_no,
+                           COUNT(tb.id) AS total,
+                           SUM(CASE WHEN tb.status = 'SOLD' THEN 1 ELSE 0 END) AS sold_cnt
+                    FROM inventory inv
+                    JOIN inventory_tonbag tb ON tb.lot_no = inv.lot_no
+                    WHERE inv.status = ?
+                    GROUP BY inv.lot_no
+                    HAVING total > 0 AND sold_cnt >= total
+                """, (STATUS_AVAILABLE,)) or []
 
-            for _r in needs_sold:
-                _lot = _r.get('lot_no') if isinstance(_r, dict) else _r[0]
-                _tc  = int(_r.get('total', 0) if isinstance(_r, dict) else _r[1])
-                self.db.execute(
-                    "UPDATE inventory SET status = ? WHERE lot_no = ?",
-                    (STATUS_OUTBOUND, _lot)
-                )
-                detail = f"{_lot}: AVAILABLE→OUTBOUND (전체 {_tc}개 출고)"
-                result['details'].append(detail)
-                result['fixed'] += 1
-                logger.info(f"[fix_integrity] {detail}")
+                for _r in needs_sold:
+                    _lot = _r.get('lot_no') if isinstance(_r, dict) else _r[0]
+                    _tc  = int(_r.get('total', 0) if isinstance(_r, dict) else _r[1])
+                    self.db.execute(
+                        "UPDATE inventory SET status = ? WHERE lot_no = ?",
+                        (STATUS_OUTBOUND, _lot)
+                    )
+                    detail = f"{_lot}: AVAILABLE→OUTBOUND (전체 {_tc}개 출고)"
+                    result['details'].append(detail)
+                    result['fixed'] += 1
+                    logger.info(f"[fix_integrity] {detail}")
 
             result['success'] = True
             result['message'] = f"LOT 상태 정합성 복구 완료: {result['fixed']}건"
         except Exception as e:
             result['errors'].append(str(e))
-            logger.error(f"[fix_integrity] 오류: {e}")
+            result['fixed'] = 0
+            result['details'] = []
+            logger.exception(f"[fix_integrity] 오류 — 전체 롤백: {e}")
         return result
 
     def run_allocation_cleanup(self, days_old: int = 7) -> Dict:
