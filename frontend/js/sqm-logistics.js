@@ -154,6 +154,156 @@
      7d. PAGE: Outbound/Sold — 2단 구조 (LOT 요약 + 톤백 상세)
      =================================================== */
   /* ═══════════════════════════════════════════════════════════════
+     🧾 SQM PO 대조 모달
+     POST /api/po/check → PO PDF 파싱 + 배치별 출고 총중량·금액 대조
+     (대조 계산은 전부 백엔드 — 여기서는 결과를 표로 그리기만 한다)
+     ═══════════════════════════════════════════════════════════════ */
+  var PO_VERDICT_STYLE = {
+    '일치':         { color: '#22c55e', bg: 'rgba(34,197,94,.12)',  icon: '✅' },
+    '표시 반올림':  { color: '#f59e0b', bg: 'rgba(245,158,11,.12)', icon: '🟡' },
+    '중량 불일치':  { color: '#ef4444', bg: 'rgba(239,68,68,.12)',  icon: '❌' },
+    '출고 기록 없음': { color: '#ef4444', bg: 'rgba(239,68,68,.12)',  icon: '⛔' }
+  };
+  function _poFmt(n, digits) {
+    if (n === null || n === undefined || n === '') return '-';
+    var v = Number(n);
+    if (!isFinite(v)) return escapeHtml(String(n));
+    return v.toLocaleString('ko-KR', { minimumFractionDigits: 0, maximumFractionDigits: digits == null ? 1 : digits });
+  }
+  function _poSigned(n) {
+    var v = Number(n) || 0;
+    return (v > 0 ? '+' : '') + _poFmt(v, 0);
+  }
+
+  window.showPoCheckModal = function() {
+    var html = [
+      '<div style="max-width:980px">',
+      '<h2 style="margin:0 0 4px 0">🧾 SQM PO 대조</h2>',
+      '<p style="color:var(--text-muted);font-size:.85rem;margin:0 0 16px 0">',
+      '  SQM 구매 주문서(Service Purchase Order) PDF 를 올리면 줄마다 <b>배치(LOT) → 우리 출고 총중량</b> 을 찾아',
+      '  PO 금액과 맞춰 봅니다. 색: <span style="color:#22c55e">일치</span> · <span style="color:#f59e0b">표시 반올림</span> · <span style="color:#ef4444">불일치/기록 없음</span>',
+      '</p>',
+      '<div id="pochk-dropzone" style="border:2px dashed var(--panel-border);border-radius:10px;',
+      '  padding:28px;text-align:center;cursor:pointer;transition:border-color .2s;margin-bottom:16px"',
+      '  onclick="document.getElementById(\'pochk-file-input\').click()"',
+      '  ondragover="event.preventDefault();this.style.borderColor=\'var(--accent)\'"',
+      '  ondragleave="this.style.borderColor=\'var(--panel-border)\'"',
+      '  ondrop="event.preventDefault();this.style.borderColor=\'var(--panel-border)\';window._poCheckHandleFile(event.dataTransfer.files[0])">',
+      '  <div style="font-size:2rem;margin-bottom:8px">🧾</div>',
+      '  <div style="font-weight:600;margin-bottom:4px">클릭 또는 드래그 앤 드롭</div>',
+      '  <div style="font-size:.8rem;color:var(--text-muted)">SQM PO PDF 파일 (.pdf, 10MB 이하) — DB 는 바꾸지 않고 조회만 합니다</div>',
+      '</div>',
+      '<input type="file" id="pochk-file-input" accept=".pdf" style="display:none"',
+      '  onchange="window._poCheckHandleFile(this.files[0]);this.value=\'\'">',
+      '<div id="pochk-status" style="display:none;padding:12px;border-radius:8px;',
+      '  background:var(--panel);border:1px solid var(--panel-border);margin-bottom:12px;font-size:.9rem"></div>',
+      '<div id="pochk-result"></div>',
+      '<div style="display:flex;justify-content:flex-end;gap:8px;margin-top:8px">',
+      '  <button class="btn btn-ghost" onclick="window._closeDataModal()">닫기</button>',
+      '</div>',
+      '</div>'
+    ].join('');
+    if (window.showDataModal) showDataModal('SQM PO 대조', html);
+  };
+
+  window._poCheckHandleFile = function(file) {
+    if (!file) return;
+    if (!file.name.toLowerCase().endsWith('.pdf')) {
+      showToast('error', 'PDF 파일만 올릴 수 있습니다');
+      return;
+    }
+    var status = document.getElementById('pochk-status');
+    var result = document.getElementById('pochk-result');
+    var dropzone = document.getElementById('pochk-dropzone');
+    if (!status || !result) return;
+
+    status.style.display = 'block';
+    status.style.borderLeft = '4px solid var(--accent)';
+    status.innerHTML = '<div style="display:flex;align-items:center;gap:10px"><span style="font-size:1.2rem">⏳</span>'
+      + '<div><b>' + escapeHtml(file.name) + '</b><br><span style="color:var(--text-muted);font-size:.8rem">PO 읽고 출고 기록과 맞춰 보는 중...</span></div></div>';
+    result.innerHTML = '';
+    if (dropzone) dropzone.style.opacity = '0.5';
+
+    var fd = new FormData();
+    fd.append('file', file);
+    var httpStatus = 0;
+    fetch('/api/po/check', { method: 'POST', body: fd })
+      .then(function(r){ httpStatus = r.status; return r.json(); })
+      .then(function(res) {
+        if (dropzone) dropzone.style.opacity = '1';
+        var ok = res.ok === true && httpStatus >= 200 && httpStatus < 300;
+        if (!ok) {
+          var errMsg = res.detail || res.message || res.error || ('대조 실패 (HTTP ' + httpStatus + ')');
+          if (typeof errMsg !== 'string') errMsg = JSON.stringify(errMsg);
+          status.style.borderLeft = '4px solid #ef4444';
+          status.innerHTML = '<div style="color:#ef4444">❌ ' + escapeHtml(errMsg) + '</div>';
+          showToast('error', errMsg);
+          return;
+        }
+        var d = res.data || {};
+        var s = d.summary || {};
+        var po = d.po || {};
+        var headColor = s.ok ? '#22c55e' : (s.mismatch || s.missing ? '#ef4444' : '#f59e0b');
+        status.style.borderLeft = '4px solid ' + headColor;
+        status.innerHTML = '<div style="font-weight:700;margin-bottom:4px">' + escapeHtml(res.message || '대조 완료') + '</div>'
+          + '<div style="font-size:.85rem;color:var(--text-muted)">'
+          + 'PO <b>' + escapeHtml(po.po_number || '-') + '</b> · 날짜 ' + escapeHtml(po.po_date || '-')
+          + ' · 공급자 ' + escapeHtml(po.supplier_name || '-')
+          + ' · 소계 <b>' + _poFmt(po.subtotal, 0) + '</b> · 부가세 ' + _poFmt(po.vat, 0)
+          + ' · 합계 <b>' + _poFmt(po.total, 0) + ' ' + escapeHtml(po.currency || '') + '</b>'
+          + '</div>';
+        result.innerHTML = window._poCheckRenderTable(d);
+        showToast(s.ok ? 'success' : 'warning', res.message || 'PO 대조 완료');
+      })
+      .catch(function(e) {
+        if (dropzone) dropzone.style.opacity = '1';
+        status.style.borderLeft = '4px solid #ef4444';
+        status.innerHTML = '<div style="color:#ef4444">❌ 네트워크 오류: ' + escapeHtml(e.message || String(e)) + '</div>';
+        showToast('error', '업로드 실패: ' + (e.message || String(e)));
+      });
+  };
+
+  /* 결과 표 — 줄별 판정 색 (일치 초록 / 표시 반올림 노랑 / 불일치·기록 없음 빨강) */
+  window._poCheckRenderTable = function(d) {
+    var lines = d.lines || [];
+    var rows = lines.map(function(ln) {
+      var st = PO_VERDICT_STYLE[ln.verdict] || { color: 'var(--text-muted)', bg: 'transparent', icon: '' };
+      var recs = (ln.our_records || []).map(function(r) {
+        return escapeHtml(r.sold_date || '-') + ' ' + escapeHtml(r.customer || '') + (r.sales_order_no ? ' SO ' + escapeHtml(r.sales_order_no) : '')
+          + ' · 톤백 ' + r.tonbags + ' · ' + _poFmt(r.gross_kg) + 'kg';
+      }).join('<br>');
+      return '<tr style="background:' + st.bg + '">'
+        + '<td style="text-align:center">' + ln.line + '</td>'
+        + '<td class="mono-cell">' + escapeHtml(ln.batch || '-') + '</td>'
+        + '<td>' + escapeHtml(ln.description || '') + (ln.item_description ? '<br><span style="font-size:.75rem;color:var(--text-muted)">' + escapeHtml(ln.item_description) + '</span>' : '') + '</td>'
+        + '<td style="text-align:right">' + _poFmt(ln.po_quantity, 3) + ' ' + escapeHtml(ln.unit || '') + '</td>'
+        + '<td style="text-align:right">' + _poFmt(ln.price_each, 2) + '</td>'
+        + '<td style="text-align:right"><b>' + _poFmt(ln.po_amount, 0) + '</b></td>'
+        + '<td style="text-align:right">' + _poFmt(ln.po_gross_kg) + '</td>'
+        + '<td style="text-align:right"><b>' + (ln.verdict === '출고 기록 없음' ? '-' : _poFmt(ln.our_gross_kg)) + '</b>'
+        + (recs ? '<br><span style="font-size:.75rem;color:var(--text-muted)">' + recs + '</span>' : '') + '</td>'
+        + '<td style="text-align:right">' + (ln.verdict === '출고 기록 없음' ? '-' : _poFmt(ln.expected_amount, 0)) + '</td>'
+        + '<td style="text-align:right;color:' + (ln.diff ? st.color : 'inherit') + '">' + (ln.verdict === '출고 기록 없음' ? '-' : _poSigned(ln.diff)) + '</td>'
+        + '<td style="color:' + st.color + ';font-weight:700;white-space:nowrap">' + st.icon + ' ' + escapeHtml(ln.verdict || '')
+        + (ln.note ? '<br><span style="font-weight:400;font-size:.75rem;color:var(--text-muted)">' + escapeHtml(ln.note) + '</span>' : '') + '</td>'
+        + '</tr>';
+    }).join('');
+
+    var chk = d.check || {};
+    var issues = (chk.issues || []).concat((d.po && d.po.warnings) || []);
+    var issueHtml = issues.length
+      ? '<details style="margin-top:8px"><summary style="cursor:pointer;color:#f59e0b;font-size:.8rem">⚠️ PO 자체 점검·파서 경고 ' + issues.length + '건</summary>'
+        + '<pre style="white-space:pre-wrap;font-size:.75rem;margin-top:6px;color:var(--text-muted)">' + escapeHtml(issues.join('\n')) + '</pre></details>'
+      : '<div style="margin-top:8px;font-size:.8rem;color:#22c55e">✅ PO 자체 점검(수량×단가·소계·부가세·합계) 이상 없음</div>';
+
+    return '<div class="sqm-b-table-wrap"><table class="data-table" style="font-size:.8rem">'
+      + '<thead><tr><th>#</th><th style="text-align:left">배치(LOT)</th><th style="text-align:left">항목</th>'
+      + '<th>PO 수량</th><th>단가</th><th>PO 금액</th><th>PO 총중량(kg)</th><th>우리 출고 총중량(kg)</th>'
+      + '<th>우리 기준 금액</th><th>차이(원)</th><th style="text-align:left">판정</th></tr></thead>'
+      + '<tbody>' + rows + '</tbody></table></div>' + issueHtml;
+  };
+
+  /* ═══════════════════════════════════════════════════════════════
      📋 Picking List PDF 업로드 모달
      POST /api/outbound/picking-list-pdf → 파싱+DB반영 원스텝
      ═══════════════════════════════════════════════════════════════ */
@@ -568,6 +718,7 @@
       '    ' + _soldGroupBtn('customer',  '고객사별',   _outMode) + '',
       '    ' + _soldGroupBtn('date',      '출고일별',   _outMode) + '',
       '    <span style="width:1px;height:16px;background:var(--panel-border,#21293a);margin:0 2px"></span>',
+      '    <button class="btn btn-ghost" style="font-size:11px" onclick="window.showPoCheckModal()">🧾 SQM PO 대조</button>',
       '    <button class="btn btn-ghost" style="font-size:11px" onclick="window.allocRevertStep(\'SOLD\')">↩ SOLD→PICKED</button>',
       '    <button class="btn btn-ghost" style="font-size:11px" onclick="window.exportSoldExcel()">📊 Excel</button>',
       '  </div>',

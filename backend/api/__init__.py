@@ -597,6 +597,14 @@ try:
 except Exception as e:
     logging.warning(f"template_ai router load failed: {e}")
 
+# v9.1: SQM PO 대조 (PO PDF ↔ 배치별 출고 총중량·금액)
+try:
+    from backend.api.po_check_api import router as po_check_router
+    app.include_router(po_check_router)
+    logging.info("po_check_api router loaded OK (POST /api/po/check)")
+except Exception as e:
+    logging.warning(f"po_check_api router load failed: {e}")
+
 # v8.7.1: Popout (분리 창) Pub/Sub
 try:
     from backend.api.popout import router as popout_router
