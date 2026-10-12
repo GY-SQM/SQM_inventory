@@ -207,7 +207,8 @@ _ITEM_RE = re.compile(rf"^\s*(?P<material>\d{{8}})\s+(?P<desc>.+?)\s+(?P<qty>{_N
 # 배치 줄: Plant Batch Sto.Loc Quantity 값 줄 (예: GY logistics 1126022204 GY logistics 5)
 _BATCH_RE = re.compile(rf"^\s*(?P<plant>[A-Za-z][\w ]*?)\s+(?P<batch>\d{{8,12}})\s+(?P<sloc>[A-Za-z][\w ]*?)\s+(?P<qty>{_NUM})\s*$", re.M)
 # 포장 줄은 옆 칸(Weight Information)과 한 줄로 뽑힐 수 있어, 수량 뒤는 "2칸 이상 공백 또는 줄 끝" 으로 끊는다
-_PACK_RE = re.compile(r"^\s*(?P<type>(?:Big bag|Plastic pallet|Pallet|Bag|Box|Drum|Container)[^\n]*?)\s+(?P<qty>\d+)(?=\s{2,}|\s*$)", re.M | re.I)
+# 공백이 한 칸으로 합쳐진 추출(pymupdf, pdfplumber layout 없음)도 받도록 "Net/Gross weight" 앞에서도 끊는다
+_PACK_RE = re.compile(r"^\s*(?P<type>(?:Big bag|Plastic pallet|Pallet|Bag|Box|Drum|Container)[^\n]*?)\s+(?P<qty>\d+)(?=\s{2,}|\s*$|\s+(?:Net|Gross)\s+weight)", re.M | re.I)
 _NET_RE = re.compile(rf"Net\s*weight\s*[:\s]\s*({_NUM})\s*KG", re.I)
 _GROSS_RE = re.compile(rf"Gross\s*weight\s*[:\s]\s*({_NUM})\s*KG", re.I)
 # 합계 줄: 소계 할인 추가비용 부가세 합계 통화
@@ -274,19 +275,17 @@ def parse_service_po_text(text: str) -> ServicePOData:
 def parse_service_po(pdf_path: str) -> ServicePOData:
     """PDF 파일 → ServicePOData. 텍스트 추출은 core.pdf_engine(pymupdf/pdfplumber) → pdfplumber 순으로 시도."""
     pages: List[str] = []
-    try:
-        from core.pdf_engine import pdf_to_text
-        pages = pdf_to_text(pdf_path)
-    except ImportError:
-        pass
-    except FileNotFoundError:
-        raise
-    except Exception:
-        logger.warning("[PO 파서] core.pdf_engine 실패, pdfplumber 로 재시도\n%s", traceback.format_exc())
-    if not pages:
+    try:                                     # 1순위: pdfplumber layout=True (칸 사이 공백을 지켜 포장 줄까지 잘 읽힘)
         import pdfplumber
         with pdfplumber.open(pdf_path) as pdf:
             pages = [(p.extract_text(layout=True) or "") for p in pdf.pages]
+    except ImportError:
+        pass
+    except Exception:
+        logger.warning("[PO 파서] pdfplumber 실패, core.pdf_engine 으로 재시도\n%s", traceback.format_exc())
+    if not any(p.strip() for p in pages):    # 2순위: 프로그램 공용 엔진 (pymupdf)
+        from core.pdf_engine import pdf_to_text
+        pages = pdf_to_text(pdf_path)
     text = "\n".join(pages)
     if not text.strip():
         po = ServicePOData()
