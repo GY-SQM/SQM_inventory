@@ -117,3 +117,20 @@ Current verdict: local `main` is synchronized with `origin/main`, release versio
 | Enable main protection | `gh api --method PUT repos/GY-SQM/SQM_inventory/branches/main/protection --input -` | PASS | Required check `CI / test`, strict status checks, one approving review, stale review dismissal, conversation resolution, admin enforcement, force push/deletion disabled |
 
 Current verdict: `main` branch protection is enabled. Normal changes must use branch -> PR -> `CI / test` success -> review/merge.
+
+## 2026-11-29 Add Claude skills: sqm-release-review, page-source-check
+
+Scope: documentation/tooling only (`.claude/skills/`). No application, engine, backend, frontend, or test code changed.
+
+| Check | Command | Result | Evidence |
+|---|---|---|---|
+| Regression tests | `python -m pytest tests/ -q --deselect tests/test_phase1_db_index.py::test_real_db_has_indexes` | PASS | `689 passed, 1 deselected in 21.29s` (Linux, Python 3 venv with requirements-test.txt) |
+| Release gate script compiles | `python -m py_compile scripts/check_release_version.py` | PASS | No output |
+| Release gate on existing tag | `python scripts/check_release_version.py --release v9.0.7.3` | PASS (expected FAIL) | `FAIL: remote origin already has tag v9.0.7.3` -- gate correctly refuses a reused tag |
+| Frontend syntax | `node --check frontend/js/sqm-core.js` | PASS | No output |
+| Direct window.confirm sweep | `git grep -n "window.confirm(" -- frontend` | PASS | Exit 1, no matches |
+| Sensitive files tracked | `git ls-files \| rg "config_local\|settings.ini$\|logs/\|data/db/\|backup/"` | PASS | Exit 1, no matches |
+| page-source-check folder scan | `python3 -I .claude/skills/page-source-check/scripts/scan.py .` | PASS | High 0, secrets 0, `.env` never tracked; 86 medium/confirm = frontend dev comments + HTML comments (local desktop UI), 10 low = internal paths |
+| Scanner self-detection | same scan before/after excluding the skill folder | PASS | Before: 3 false "high" from scan.py's own rules; after: high 0, and a planted test key in a project file is still detected |
+
+Current verdict: skills added; no runtime change. Merge via branch -> PR -> `SQM CI / CI / test`.
